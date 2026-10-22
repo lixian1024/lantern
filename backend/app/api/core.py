@@ -31,7 +31,7 @@ def status() -> dict:
         "llm": {"enabled": settings.llm_enabled, "model": settings.glm_model},
         "keys": {"glm": bool(settings.glm_api_key), "finnhub": bool(settings.finnhub_key),
                  "tushare": bool(settings.tushare_token), "secContact": bool(settings.sec_contact)},
-        "pollers": scheduler.status,
+        "pollers": scheduler.status_snapshot(),
         "breakers": breaker.snapshot(),
         "sources": db.query("SELECT * FROM source_health ORDER BY source"),
         "personalUseOnly": True,

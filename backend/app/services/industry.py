@@ -7,6 +7,7 @@ source publishes one, so the view leaves it out rather than invent it.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from datetime import datetime, timezone
 
@@ -86,6 +87,8 @@ def _pack(ind: str, mkt: str) -> dict | None:
         ("size", f"{name} market size {region} 2025 2026 forecast",
          '"size" exactly as specified above'),
     ):
+        if os.getenv("VERCEL"):
+            break  # one bounded model call per cloud research request
         if out.get(key_):
             continue
         try:
@@ -133,6 +136,11 @@ def _pack_async(ind: str, mkt: str) -> tuple[dict | None, str]:
         return hit[0], "ready"
     if not settings.llm_enabled:
         return None, "disabled"
+    if os.getenv("VERCEL"):
+        from app.cloud_tasks import enqueue
+        enqueue("industry", key, {"ind": ind, "mkt": mkt})
+        task = db.one("SELECT source FROM kv WHERE key=?", (f"task:industry:{key}",))
+        return None, "failed" if task and task["source"] == "task_failed" else "pending"
     with _lock:
         if key in _inflight:
             return None, "pending"

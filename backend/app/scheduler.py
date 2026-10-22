@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import uuid
 from typing import Awaitable, Callable
 
 from app.config import settings
@@ -96,10 +97,13 @@ def job_postmarket() -> int:
     return postmarket.check_and_generate()
 
 
-def start() -> None:
-    loop = asyncio.get_running_loop()
-    hub.bind(loop)
-    specs: list[tuple[str, Callable[[], float], Callable[[], int], float]] = [
+def job_research() -> int:
+    from app.cloud_tasks import run_one
+    return run_one()
+
+
+def job_specs() -> list[tuple[str, Callable[[], float], Callable[[], int], float]]:
+    return [
         ("quotes", lambda: 3 if _any_active() else 60, job_quotes, 0),
         ("cls", lambda: 10, job_wire(C.cls), 1),
         ("em_global", lambda: 15, job_wire(C.em_global), 2),
@@ -111,8 +115,63 @@ def start() -> None:
         ("enrich", lambda: 3, job_enrich, 4),
         ("calendar", lambda: 24 * 3600, job_calendar, 20),
         ("postmarket", lambda: 60, job_postmarket, 30),
+        ("research", lambda: 60, job_research, 35),
     ]
-    for name, interval, job, delay in specs:
+
+
+def claim_job(name: str) -> str | None:
+    """Atomically lease one job across instances; outlive the 300s function limit."""
+    now, token = db.now_ms(), uuid.uuid4().hex
+    rows = db.query(
+        "INSERT INTO kv(key,value,source,fetched_at,expires_at) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at, "
+        "expires_at=excluded.expires_at WHERE kv.expires_at <= ? RETURNING value",
+        (f"scheduler:lease:{name}", token, "scheduler", now, now + 330_000, now),
+    )
+    return token if rows else None
+
+
+def finish_job(name: str, token: str, interval: float, snapshot: dict) -> None:
+    # Store the status in the same guarded row: an expired worker cannot overwrite it.
+    db.execute(
+        "UPDATE kv SET value=?, fetched_at=?, expires_at=? WHERE key=? AND value=?",
+        (db.dumps(snapshot), db.now_ms(), db.now_ms() + int(max(60, interval) * 1000),
+         f"scheduler:lease:{name}", token),
+    )
+
+
+def status_snapshot() -> dict[str, dict]:
+    snapshots = dict(status)
+    for row in db.query("SELECT key,value FROM kv WHERE key LIKE ?", ("scheduler:lease:%",)):
+        value = db.loads(row["value"])
+        if isinstance(value, dict):
+            snapshots[row["key"].removeprefix("scheduler:lease:")] = value
+    return snapshots
+
+
+async def run_due(name: str) -> dict:
+    _, interval, job, _ = next(spec for spec in job_specs() if spec[0] == name)
+    token = await asyncio.to_thread(claim_job, name)
+    if not token:
+        return {"ok": True, "job": name, "state": "skipped"}
+    snapshot = {"lastRun": db.now_ms()}
+    try:
+        snapshot.update(lastOk=db.now_ms(), items=await asyncio.to_thread(job) or 0)
+        result = {"ok": True, "job": name, "state": "ran", "items": snapshot["items"]}
+        wait = interval()
+    except Exception as exc:
+        log.warning("cloud poller %s failed: %s", name, exc)
+        snapshot.update(lastError=str(exc)[:300], lastErrorAt=db.now_ms())
+        result = {"ok": False, "job": name, "state": "failed"}
+        wait = 60
+    await asyncio.to_thread(finish_job, name, token, wait, snapshot)
+    return result
+
+
+def start() -> None:
+    loop = asyncio.get_running_loop()
+    hub.bind(loop)
+    for name, interval, job, delay in job_specs():
         _tasks.append(loop.create_task(_loop(name, interval, job, delay), name=f"poll-{name}"))
     log.info("scheduler started %d pollers", len(_tasks))
 

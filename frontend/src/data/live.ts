@@ -42,14 +42,17 @@ export const useLive = create<LiveState>((set) => ({
         const old = s.quotes[id]?.price;
         if (old != null && v.price != null && v.price !== old) flash[id] = { dir: Math.sign(v.price - old), at: now };
       }
-      return { quotes: { ...s.quotes, ...q }, flash };
+      const quotes = { ...s.quotes };
+      for (const [id, v] of Object.entries(q)) {
+        const oldTime = Date.parse(quotes[id]?.time || '');
+        const newTime = Date.parse(v.time || '');
+        if (Number.isFinite(oldTime) && Number.isFinite(newTime) && newTime < oldTime) continue;
+        quotes[id] = { ...quotes[id], ...v };
+      }
+      return { quotes, flash };
     }),
   seedWire: (items) =>
-    set((s) => {
-      const byId = new Map(s.wire.map((e) => [e.id, e]));
-      for (const e of items) byId.set(e.id, e);
-      return { wire: [...byId.values()].sort((a, b) => b.ts - a.ts).slice(0, WIRE_MAX) };
-    }),
+    set({ wire: [...items].sort((a, b) => b.ts - a.ts).slice(0, WIRE_MAX) }),
   upsertEvent: (e) =>
     set((s) => {
       const rest = s.wire.filter((x) => x.id !== e.id);

@@ -142,3 +142,86 @@ def test_vercel_refuses_ephemeral_sqlite(tmp_path):
     assert result.returncode != 0
     assert "DATABASE_URL" in result.stderr
     assert not (tmp_path / "not-created.db").exists()
+
+
+def test_cloud_job_lease_survives_restart_and_expires(store, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from app import scheduler
+    monkeypatch.setattr(db, "now_ms", lambda: 1792656000000)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        claims = list(pool.map(lambda _: scheduler.claim_job("cls"), range(4)))
+    tokens = [t for t in claims if t]
+    assert len(tokens) == 1
+    db.close()  # a second instance must see the persisted lease
+    assert scheduler.claim_job("cls") is None
+    monkeypatch.setattr(db, "now_ms", lambda: 1792656330001)
+    replacement = scheduler.claim_job("cls")
+    assert replacement and replacement != tokens[0]
+    scheduler.finish_job("cls", tokens[0], 60, {"lastRun": 1})
+    assert scheduler.claim_job("cls") is None  # stale worker cannot release a new lease
+    scheduler.finish_job("cls", replacement, 60, {"lastRun": db.now_ms(), "items": 3})
+    assert scheduler.status_snapshot()["cls"]["items"] == 3
+
+
+def test_cloud_poll_requires_secret_and_runs_once(store, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import scheduler
+    from app.main import app
+    calls = []
+    monkeypatch.setenv("LANTERN_NO_POLLERS", "1")
+    monkeypatch.setenv("CRON_SECRET", "test-only-secret")
+    monkeypatch.setattr(scheduler, "job_specs", lambda: [("cls", lambda: 10, lambda: calls.append(1) or 2, 0)])
+    with TestClient(app) as client:
+        path = "/api/internal/poll?job=cls"
+        assert client.post(path).status_code == 401
+        assert client.post(path, headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert not calls
+        headers = {"Authorization": "Bearer test-only-secret"}
+        assert client.post(path, headers=headers).json()["state"] == "ran"
+        assert client.post(path, headers=headers).json()["state"] == "skipped"
+        assert len(calls) == 1
+        assert client.post("/api/internal/poll?job=unknown", headers=headers).status_code == 422
+        assert client.get("/api/v1/status").json()["pollers"]["cls"]["items"] == 2
+    monkeypatch.delenv("CRON_SECRET")
+    with TestClient(app) as client:
+        assert client.post(path, headers=headers).status_code == 503
+
+
+def test_cloud_research_queue_is_persistent_and_retries(store, monkeypatch):
+    from app import cloud_tasks
+    calls = []
+    monkeypatch.setattr(db, "now_ms", lambda: 1792656000000)
+    assert cloud_tasks.enqueue("deep", "story-1", {"story_id": "story-1"})
+    assert not cloud_tasks.enqueue("deep", "story-1", {"story_id": "story-1"})
+    db.close()
+    def fail(kind, args):
+        raise RuntimeError("temporary failure")
+    monkeypatch.setattr(cloud_tasks, "perform", fail)
+    with pytest.raises(RuntimeError):
+        cloud_tasks.run_one()
+    assert cloud_tasks.run_one() == 0
+    monkeypatch.setattr(db, "now_ms", lambda: 1792656060001)
+    monkeypatch.setattr(cloud_tasks, "perform", lambda kind, args: calls.append((kind, args)))
+    assert cloud_tasks.run_one() == 1
+    assert cloud_tasks.run_one() == 0
+    assert calls == [("deep", {"story_id": "story-1"})]
+
+
+def test_cloud_hard_timeout_does_not_block_other_research(store, monkeypatch):
+    from app import cloud_tasks
+    now = 1792656000000
+    monkeypatch.setattr(db, "now_ms", lambda: now)
+    cloud_tasks.enqueue("deep", "slow", {"story_id": "slow"})
+    def timeout(kind, args):
+        raise SystemExit("simulate instance termination without an exception handler")
+    monkeypatch.setattr(cloud_tasks, "perform", timeout)
+    for _ in range(3):
+        with pytest.raises(SystemExit):
+            cloud_tasks.run_one()
+        assert cloud_tasks.run_one() == 0
+        now += 330001
+    assert cloud_tasks.run_one() == 0
+    assert db.one("SELECT source FROM kv WHERE key='task:deep:slow'")["source"] == "task_failed"
+    cloud_tasks.enqueue("deep", "next", {"story_id": "next"})
+    monkeypatch.setattr(cloud_tasks, "perform", lambda *_: None)
+    assert cloud_tasks.run_one() == 1

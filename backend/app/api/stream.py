@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -18,6 +19,9 @@ router = APIRouter()
 @router.websocket("/api/v1/stream")
 async def stream(ws: WebSocket) -> None:
     await ws.accept()
+    if os.getenv("VERCEL"):
+        # A reconnect may land on a new instance with a different replay buffer.
+        await ws.send_text(json.dumps({"type": "resync"}))
     sub = hub.subscribe(set())
     try:
         async def reader() -> None:

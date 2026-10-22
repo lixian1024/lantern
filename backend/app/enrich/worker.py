@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 
@@ -145,6 +146,9 @@ def request_deep(story_id: str) -> bool:
     """Start a deep read in the background unless one exists or is running."""
     if not settings.llm_enabled or db.one("SELECT 1 FROM ai_reads WHERE story_id=? AND tier='deep'", (story_id,)):
         return False
+    if os.getenv("VERCEL"):
+        from app.cloud_tasks import enqueue
+        return enqueue("deep", story_id, {"story_id": story_id})
     with _deep_lock:
         if story_id in _deep_inflight:
             return False

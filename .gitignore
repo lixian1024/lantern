@@ -11,3 +11,4 @@ frontend/dist/
 .DS_Store
 backend/app/vendor/.cache/
 *.log
+supabase/.temp/

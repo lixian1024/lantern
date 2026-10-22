@@ -78,9 +78,43 @@ the entire data import to roll back instead of overwriting destination data.
 The command reports row counts, never credentials. Historical SQLite schemas
 without the `industries` column use the destination's default for that column.
 
-Database migration does not change the continuous pollers or the in-memory
-WebSocket hub. Those still need a deployment strategy before moving the complete
-backend to autoscaling Vercel Functions.
+## Vercel deployment
+
+The root `vercel.json` deploys the Vite frontend and FastAPI backend together
+using Vercel Services (Beta). Routes under `/api/` go to the backend; other
+routes go to the SPA. Use Python 3.12 and the Seoul (`icn1`) function region.
+
+Set production-only `DATABASE_URL` and `CRON_SECRET` as sensitive Vercel environment
+variables, plus `LANTERN_NO_POLLERS=1`. Copy any configured provider credentials
+server-side as well. Preview environments need a separate database before use.
+Keep Vercel Authentication enabled because this personal application has no
+per-user authorization for watchlist writes or research generation.
+
+Supabase Cron calls `POST /api/internal/poll?job=<name>` with
+`Authorization: Bearer <CRON_SECRET>` every minute. Job names are `quotes`, `cls`,
+`em_global`, `finnhub_news`, `cninfo`, `company_news`, `edgar`, `rss`, `enrich`,
+`calendar`, `postmarket`, and `research`. Each call runs at most one due job and waits for
+completion. Atomic leases in `lantern.kv` prevent duplicate concurrent runs,
+survive function restarts, expire after 330 seconds, and enforce source intervals
+with a minimum of 60 seconds. Do not raise the 300-second function limit without
+also increasing the lease lifetime. The local backend retains its continuous loops.
+
+Enable `pg_cron` and `pg_net` with the migration beside the other database
+migrations. The migration installs the schedules paused; activate them only after
+the endpoint works. Store `lantern_cron_url`, `lantern_cron_secret` and
+`lantern_vercel_bypass` in Supabase Vault. The last secret is a Vercel automation
+bypass scoped to this project, sent in `x-vercel-protection-bypass`, so scheduled
+calls can pass Vercel Authentication. Never commit these values.
+
+Cloud snapshots refresh over HTTP every minute (research lists every five
+minutes), as WebSocket broadcasts and replay buffers are local to one instance.
+Socket reconnects request a full resync. Collection runs at minute granularity
+rather than the local active-market three-second cadence. Deep reads and industry
+research requests are persisted in `kv`, then processed one per `research` call
+with up to three attempts. Cloud model calls use a 45-second request timeout and
+skip industry follow-up searches to stay within the function lifetime.
+Check `/api/v1/status` for persisted poller results and Supabase
+`net._http_response` / `cron.job_run_details` for scheduled delivery failures.
 
 Storage verification: run `python -m pytest -q tests` from `backend/`. To also run
 the Postgres tests, set `LANTERN_TEST_DATABASE_URL` to a **disposable** Postgres

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 
@@ -26,7 +27,10 @@ def client() -> OpenAI:
         raise LLMDisabled("GLM_API_KEY not set")
     with _lock:
         if _client is None:
-            _client = OpenAI(api_key=settings.glm_api_key, base_url=settings.glm_base_url, timeout=120)
+            # Leave time for persistence inside the 300s cloud function lifecycle.
+            _client = OpenAI(api_key=settings.glm_api_key, base_url=settings.glm_base_url,
+                             timeout=45 if os.getenv("VERCEL") else 120,
+                             max_retries=0 if os.getenv("VERCEL") else 2)
     return _client
 
 
