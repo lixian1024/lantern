@@ -10,7 +10,7 @@ import type { WireEvent } from '@/lib/types';
 
 const NEW_MS = 5 * 60_000;
 
-function WireRow({ e, active, onPick }: { e: WireEvent; active: boolean; onPick: () => void }) {
+function WireRow({ e, active, onPick, aiEnabled }: { e: WireEvent; active: boolean; onPick: () => void; aiEnabled: boolean }) {
   const { t, bi } = useT();
   const fresh = Date.now() - e.receivedAt < NEW_MS;
   return (
@@ -22,7 +22,7 @@ function WireRow({ e, active, onPick }: { e: WireEvent; active: boolean; onPick:
           {e.mkts.map((m) => <MktTag key={m} mkt={m} />)}
           <ImpactTag impact={e.impact} />
           {e.kind === 'filing' && <span className="text-sky">FILING</span>}
-          {e.state === 'pending' && <span className="text-faint">{t('AI read pending')}</span>}
+          {aiEnabled && e.state === 'pending' && <span className="text-faint">{t('AI read pending')}</span>}
           {fresh && <span className="text-amber">{t('NEW')}</span>}
           <span className="text-faint ml-auto">{e.source}</span>
         </div>
@@ -79,7 +79,7 @@ export function Monitor() {
         <Panel className="flex-[1_1_320px] h-[600px]" title={day ? t('Wire') : t('Live wire')}
           right={<Tabs items={[{ id: 'all', label: t('All') }, { id: 'watch', label: t('WATCHLIST') }]} value={wireMode} onChange={(v) => set({ wireMode: v })} />}>
           {isLoading && !items.length && <Loading />}
-          {items.map((e) => <WireRow key={e.id} e={e} active={e.storyId === storyId} onPick={() => pick(e)} />)}
+          {items.map((e) => <WireRow key={e.id} e={e} active={e.storyId === storyId} onPick={() => pick(e)} aiEnabled={!!snap?.aiEnabled} />)}
           {!isLoading && !items.length && <Empty>{wireMode === 'watch' ? t('Your list is empty. Use + ADD to pick items.') : t('No wire items for this date and market.')}</Empty>}
         </Panel>
 
