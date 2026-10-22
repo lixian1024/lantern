@@ -144,6 +144,14 @@ def test_vercel_refuses_ephemeral_sqlite(tmp_path):
     assert not (tmp_path / "not-created.db").exists()
 
 
+def test_vercel_import_does_not_initialize_desktop_tdx():
+    result = subprocess.run([sys.executable, "-c", "import app.main,sys,newsradar,tempfile; "
+                             "assert 'mootdx' not in sys.modules; "
+                             "assert newsradar.CACHE_DIR.startswith(tempfile.gettempdir())"],
+                            env={**os.environ, "VERCEL": "1"}, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_cloud_job_lease_survives_restart_and_expires(store, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from app import scheduler

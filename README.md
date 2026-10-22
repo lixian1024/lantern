@@ -113,6 +113,11 @@ rather than the local active-market three-second cadence. Deep reads and industr
 research requests are persisted in `kv`, then processed one per `research` call
 with up to three attempts. Cloud model calls use a 45-second request timeout and
 skip industry follow-up searches to stay within the function lifetime.
+The desktop TDX transport is unavailable in Vercel; HTTP market-data providers
+remain enabled. `askill.py` carries a compatibility import substitution from
+`mootdx.quotes` to `app.sources.tdx`; retain that substitution after regenerating
+the vendor module. RSS disk caching uses the function's temporary directory;
+ingested events remain in Postgres.
 Check `/api/v1/status` for persisted poller results and Supabase
 `net._http_response` / `cron.job_run_details` for scheduled delivery failures.
 

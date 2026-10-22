@@ -9,7 +9,7 @@ import pandas as pd
 import socket
 
 # --- SKILL block 0 ---
-from mootdx.quotes import Quotes
+from app.sources.tdx import Quotes
 
 # --- SKILL block 0 ---
 _TDX_SERVERS = [
@@ -209,7 +209,7 @@ def eastmoney_datacenter(report_name: str, columns: str = "ALL",
     return []
 
 # --- SKILL block 4 ---
-from mootdx.quotes import Quotes
+from app.sources.tdx import Quotes
 
 # --- SKILL block 5 ---
 import urllib.request
@@ -1346,10 +1346,10 @@ def eastmoney_global_news(page_size: int = 50) -> list[dict]:
     return rows
 
 # --- SKILL block 29 ---
-from mootdx.quotes import Quotes
+from app.sources.tdx import Quotes
 
 # --- SKILL block 30 ---
-from mootdx.quotes import Quotes
+from app.sources.tdx import Quotes
 
 # --- SKILL block 31 ---
 import requests
@@ -1511,7 +1511,7 @@ def cninfo_announcements(code: str, page_size: int = 30) -> list[dict]:
     return rows
 
 # --- SKILL block 34 ---
-from mootdx.quotes import Quotes
+from app.sources.tdx import Quotes
 
 # --- SKILL block 35 ---
 import requests

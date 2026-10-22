@@ -17,6 +17,12 @@ from app.config import settings as _settings  # noqa: E402
 
 import gskill as _gskill  # noqa: E402
 
+if os.getenv("VERCEL"):
+    import tempfile
+    import newsradar
+    newsradar.CACHE_DIR = os.path.join(tempfile.gettempdir(), "lantern-radar")
+    newsradar.CACHE_FILE = os.path.join(newsradar.CACHE_DIR, "radar.json")
+
 if _settings.sec_contact:
     _gskill.SEC_CONTACT = _settings.sec_contact
     _gskill.SEC_HEADERS = {"User-Agent": _settings.sec_contact}
