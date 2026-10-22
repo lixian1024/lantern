@@ -1,4 +1,7 @@
 .env
+.env.*
+!.env.example
+.vercel/
 finhub.txt
 backend/.venv/
 backend/data/

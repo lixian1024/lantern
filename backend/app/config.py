@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -22,6 +22,7 @@ class Settings:
     finnhub_key: str = os.getenv("FINNHUB_KEY", "")
     tushare_token: str = os.getenv("TUSHARE_TOKEN", "")
     sec_contact: str = os.getenv("SEC_CONTACT", "")
+    database_url: str = field(default=os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL", ""), repr=False)
     db_path: Path = ROOT / os.getenv("LANTERN_DB", "backend/data/lantern.db")
 
     @property

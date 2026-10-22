@@ -23,6 +23,7 @@ If your shell exports `HTTP_PROXY`, open the app in a browser that bypasses the 
 
 | Key | Used for | Without it |
 | --- | --- | --- |
+| `DATABASE_URL` (or `POSTGRES_URL`) | Supabase Postgres connection string, backend only | Local SQLite; Vercel requires a Postgres URL |
 | `GLM_API_KEY` (+ `GLM_BASE_URL`, `GLM_MODEL`) | Impact scores, translations, AI reads, post-market analysis, industry packs, macro calendar, peers | Raw wire only; AI panels say AI is off |
 | `GLM_DEEP_EFFORT` (`low` default, `high`, `max`) | Reasoning effort for deep reads; `low` ≈ 20 s per read, default effort took ~4 min | — |
 | `GLM_SEARCH_ENGINE` (`search_pro_quark` default) | Zhipu web-search engine for calendars, industry packs, peers | — |
@@ -30,11 +31,59 @@ If your shell exports `HTTP_PROXY`, open the app in a browser that bypasses the 
 | `TUSHARE_TOKEN` | Trading calendars (holidays), CN fundamentals and holders fallbacks | Sessions assume weekdays (flagged "unverified") |
 | `SEC_CONTACT` (`Name email`) | SEC EDGAR 8-K filing stream (SEC requires a declared User-Agent) | EDGAR poller stays off |
 
+## Supabase database
+
+Use Supabase **Postgres** for deployed data. `DATABASE_URL` takes precedence over
+`POSTGRES_URL`; without either, local development uses `LANTERN_DB`. Vercel fails
+startup when neither URL is configured, rather than writing to ephemeral SQLite.
+
+1. In the intended Supabase project, open **Connect → Transaction pooler** and
+   save its Postgres connection string as `DATABASE_URL` in the root `.env` and
+   the backend's deployment environment. URL-encode special characters in the
+   database password. Keep the URL server-side; a Supabase project URL or
+   publishable/anon key is not a database connection string.
+2. Install `backend/requirements.txt` in your Python environment. From `backend/`,
+   run `python -m app.store.migrate` once before starting the backend. This creates
+   Lantern's eight tables and indexes in the dedicated `lantern` schema, leaving
+   other applications' schemas alone. Rerunning it is safe. Runtime startup only
+   checks that the schema exists; it does not run DDL.
+3. Start the application normally. Connections use TLS by default, a small local
+   pool, and disabled prepared statements for compatibility with Supabase's
+   transaction pooler. Each query sets the schema within its own transaction;
+   it does not rely on session settings surviving between pooled requests.
+
+Tables have RLS enabled without browser-facing policies. Access goes through the
+FastAPI backend using the database owner connection. Do not expose the `lantern`
+schema through the Supabase Data API or put the database URL in frontend code.
+
+To import an existing local database, stop the old backend first, keep the SQLite
+file as a backup, and run from `backend/`:
+
+```sh
+python -m app.store.migrate --sqlite /absolute/path/to/lantern.db
+```
+
+The importer reads SQLite without modifying it and copies all available Lantern
+tables in one Postgres transaction. It verifies every source row against the
+destination. Existing identical rows are safe to re-import; differing rows cause
+the entire data import to roll back instead of overwriting destination data.
+The command reports row counts, never credentials. Historical SQLite schemas
+without the `industries` column use the destination's default for that column.
+
+Database migration does not change the continuous pollers or the in-memory
+WebSocket hub. Those still need a deployment strategy before moving the complete
+backend to autoscaling Vercel Functions.
+
+Storage verification: run `python -m pytest -q tests` from `backend/`. To also run
+the Postgres tests, set `LANTERN_TEST_DATABASE_URL` to a **disposable** Postgres
+database; tests clear the tables in its `lantern` schema. Never use the live
+Supabase URL for that test variable. Without it, Postgres tests are skipped.
+
 ## Layout
 
 - `backend/` FastAPI app. `app/sources/router.py` tries providers in order (Vibe-Research first,
   then Finnhub, Tushare, GLM web search) with a validation gate and circuit breakers.
-  `app/pipeline/` ingests wires into SQLite, dedupes and clusters stories; `app/enrich/` runs GLM;
+  `app/pipeline/` ingests wires into Supabase Postgres (or local SQLite), dedupes and clusters stories; `app/enrich/` runs GLM;
   `app/scheduler.py` holds the pollers. `app/vendor/` is Vibe-Research's data layer (MIT).
   Regenerate `askill.py` / `gskill.py` from the two `SKILL.md` files rather than editing them.
 - `frontend/` React 19 + Vite + Tailwind. `npm run i18n` rebuilds `zh.json` from the prototype's

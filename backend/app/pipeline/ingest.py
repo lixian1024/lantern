@@ -51,12 +51,12 @@ def _assign_story(ev: dict, sh: set[int]) -> str:
         if s > best_s:
             best, best_s = st["id"], s
     if best and best_s >= STORY_JACCARD:
-        db.execute("UPDATE stories SET last_seen=max(last_seen, ?), event_count=event_count+1 WHERE id=?",
-                   (ev["published_at"], best))
+        db.execute("UPDATE stories SET last_seen=CASE WHEN last_seen>? THEN last_seen ELSE ? END, "
+                   "event_count=event_count+1 WHERE id=?", (ev["published_at"], ev["published_at"], best))
         return best
     sid = "s" + hashlib.sha1(f"{ev['source']}:{ev['source_id']}".encode()).hexdigest()[:15]
-    db.execute("INSERT OR IGNORE INTO stories(id, first_seen, last_seen, headline, markets, symbols, shingles) "
-               "VALUES(?,?,?,?,?,?,?)",
+    db.execute("INSERT INTO stories(id, first_seen, last_seen, headline, markets, symbols, shingles) "
+               "VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                (sid, ev["published_at"], ev["published_at"], ev["title"], db.dumps(ev.get("markets") or []),
                 db.dumps(ev.get("symbols") or []), db.dumps(sorted(sh)[:300])))
     return sid
@@ -80,8 +80,9 @@ def ingest(raw_events: list[dict], publish: bool = True, max_age_ms: int = MAX_A
             continue   # same headline already seen from another source
         story = _assign_story(ev, _shingles(title + " " + (ev.get("body") or "")[:200]))
         db.execute(
-            "INSERT OR IGNORE INTO events(id, story_id, kind, source, source_url, published_at, received_at, "
-            "markets, title, body, lang, symbols, content_hash, enrich_state, industries) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO events(id, story_id, kind, source, source_url, published_at, received_at, "
+            "markets, title, body, lang, symbols, content_hash, enrich_state, industries) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
             (eid, story, ev["kind"], ev["source"], ev.get("url"), ev["published_at"], now,
              db.dumps(ev.get("markets") or []), title, (ev.get("body") or "")[:4000], ev.get("lang"),
              db.dumps(ev.get("symbols") or []), chash, "pending", db.dumps([ev["industry"]] if ev.get("industry") else [])))

@@ -1,4 +1,4 @@
-"""User lists: ix (indices), co (companies), ind (industries). Stored in SQLite."""
+"""User lists: ix (indices), co (companies), ind (industries)."""
 from __future__ import annotations
 
 from app.services import securities as S
