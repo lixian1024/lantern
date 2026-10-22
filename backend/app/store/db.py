@@ -1,10 +1,17 @@
-"""SQLite store (WAL). One connection shared behind a lock — enough for a single-user app."""
+"""Supabase Postgres storage, with SQLite available for local development.
+
+Callers use SQLite-style ? parameters; values always stay bound parameters.
+Postgres queries run in a transaction-local private schema, including when
+Supabase's transaction pooler reassigns server connections between requests.
+"""
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from typing import Any, Iterable
 
 from app.config import settings
@@ -102,6 +109,9 @@ CREATE TABLE IF NOT EXISTS source_health (
 
 _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
+_pool = None
+
+TABLES = ("events", "stories", "ai_reads", "reports", "calendar", "watchlists", "kv", "source_health")
 
 
 def now_ms() -> int:
@@ -109,7 +119,12 @@ def now_ms() -> int:
 
 
 def conn() -> sqlite3.Connection:
+    """Local SQLite connection. Cloud callers use initialize/query/execute."""
     global _conn
+    if settings.database_url:
+        raise RuntimeError("Use query/execute for Postgres connections")
+    if os.getenv("VERCEL"):
+        raise RuntimeError("DATABASE_URL is required on Vercel; local SQLite is not persistent")
     with _lock:
         if _conn is None:
             settings.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,14 +140,83 @@ def conn() -> sqlite3.Connection:
         return _conn
 
 
-def execute(sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
+def postgres_options(url: str) -> dict:
+    from psycopg.conninfo import conninfo_to_dict
+    options = conninfo_to_dict(url)
+    return {"connect_timeout": 10, "sslmode": options.get("sslmode", "require"),
+            "prepare_threshold": None}
+
+
+def _postgres_pool():
+    global _pool
     with _lock:
-        return conn().execute(sql, tuple(params))
+        if _pool is None:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+            _pool = ConnectionPool(
+                settings.database_url, min_size=0, max_size=4, timeout=15,
+                max_idle=60, open=True, check=ConnectionPool.check_connection,
+                kwargs={**postgres_options(settings.database_url), "row_factory": dict_row},
+            )
+        return _pool
+
+
+@contextmanager
+def _connection():
+    if settings.database_url:
+        with _postgres_pool().connection() as connection:
+            connection.execute("SET LOCAL search_path TO lantern, pg_catalog")
+            yield connection
+    else:
+        with _lock:
+            yield conn()
+
+
+def _sql(statement: str) -> str:
+    # Application SQL uses ? exclusively as a placeholder, never inside literals.
+    # Escape literal % for psycopg; percent signs in bound values are untouched.
+    return statement.replace("%", "%%").replace("?", "%s") if settings.database_url else statement
+
+
+def initialize() -> None:
+    """Validate cloud schema; run migrations explicitly, never in request paths."""
+    if not settings.database_url:
+        conn()
+        return
+    rows = query("SELECT table_name FROM information_schema.tables WHERE table_schema=?", ("lantern",))
+    missing = set(TABLES) - {r["table_name"] for r in rows}
+    if missing:
+        close()
+        raise RuntimeError("Lantern schema is missing; run python -m app.store.migrate first")
+
+
+def close() -> None:
+    global _conn, _pool
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+            _conn = None
+        if _pool is not None:
+            _pool.close()
+            _pool = None
+
+
+def execute(sql: str, params: Iterable[Any] = ()) -> int:
+    with _connection() as connection:
+        with_cursor = connection.execute(_sql(sql), tuple(params))
+        try:
+            return with_cursor.rowcount
+        finally:
+            with_cursor.close()
 
 
 def query(sql: str, params: Iterable[Any] = ()) -> list[dict]:
-    with _lock:
-        return [dict(r) for r in conn().execute(sql, tuple(params)).fetchall()]
+    with _connection() as connection:
+        cursor = connection.execute(_sql(sql), tuple(params))
+        try:
+            return [dict(r) for r in cursor.fetchall()]
+        finally:
+            cursor.close()
 
 
 def one(sql: str, params: Iterable[Any] = ()) -> dict | None:
@@ -179,13 +263,13 @@ def health(source: str, ok: bool, error: str | None = None) -> None:
     if ok:
         execute(
             "INSERT INTO source_health(source, ok_count, last_ok) VALUES(?,1,?) "
-            "ON CONFLICT(source) DO UPDATE SET ok_count=ok_count+1, last_ok=excluded.last_ok",
+            "ON CONFLICT(source) DO UPDATE SET ok_count=source_health.ok_count+1, last_ok=excluded.last_ok",
             (source, t),
         )
     else:
         execute(
             "INSERT INTO source_health(source, fail_count, last_error, last_error_at) VALUES(?,1,?,?) "
-            "ON CONFLICT(source) DO UPDATE SET fail_count=fail_count+1, "
+            "ON CONFLICT(source) DO UPDATE SET fail_count=source_health.fail_count+1, "
             "last_error=excluded.last_error, last_error_at=excluded.last_error_at",
             (source, (error or "")[:500], t),
         )

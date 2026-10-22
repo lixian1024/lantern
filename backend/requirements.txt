@@ -4,6 +4,7 @@ requests
 httpx
 pydantic>=2
 python-dotenv
+psycopg[binary,pool]>=3.2,<4
 apscheduler>=3.10,<4
 mootdx>=0.10
 pandas

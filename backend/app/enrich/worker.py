@@ -131,9 +131,9 @@ def _triage(rows: list[dict]) -> int:
                    (impact, db.dumps(mkts), db.dumps(syms), db.dumps(ai), "done" if relevant else "skipped",
                     db.dumps(inds), r["id"]))
         if r["story_id"]:
-            db.execute("UPDATE stories SET impact=max(coalesce(impact,0), ?), sentiment=coalesce(sentiment, ?), "
+            db.execute("UPDATE stories SET impact=CASE WHEN coalesce(impact,0)>? THEN impact ELSE ? END, sentiment=coalesce(sentiment, ?), "
                        "markets=?, symbols=? WHERE id=?",
-                       (impact or 0, it.get("sentiment"), db.dumps(mkts), db.dumps(syms), r["story_id"]))
+                       (impact or 0, impact or 0, it.get("sentiment"), db.dumps(mkts), db.dumps(syms), r["story_id"]))
         row = db.one("SELECT * FROM events WHERE id=?", (r["id"],))
         hub.publish("wire", "event_update" if relevant else "event_hide", event_to_api(row))
         if relevant and impact and impact >= DEEP_AUTO_IMPACT and r["story_id"]:
@@ -197,8 +197,10 @@ def deep_read(story_id: str) -> dict:
         "confidence": _clamp_int(out.get("confidence"), 0, 100),
         "sources": [{"title": e["title"], "url": e["source_url"], "source": e["source"]} for e in events],
     }
-    db.execute("INSERT OR REPLACE INTO ai_reads(story_id, tier, payload, model, prompt_version, created_at) "
-               "VALUES(?,?,?,?,?,?)", (story_id, "deep", db.dumps(read), model, PROMPT_VERSION, db.now_ms()))
+    db.execute("INSERT INTO ai_reads(story_id, tier, payload, model, prompt_version, created_at) "
+               "VALUES(?,?,?,?,?,?) ON CONFLICT(story_id,tier) DO UPDATE SET payload=excluded.payload, "
+               "model=excluded.model, prompt_version=excluded.prompt_version, created_at=excluded.created_at",
+               (story_id, "deep", db.dumps(read), model, PROMPT_VERSION, db.now_ms()))
     hub.publish(f"story:{story_id}", "story_read", {"id": story_id, "read": read})
     hub.publish("wire", "story_read", {"id": story_id})
     return read

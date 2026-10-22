@@ -21,11 +21,14 @@ DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    db.conn()
-    if os.getenv("LANTERN_NO_POLLERS") != "1":
-        scheduler.start()
-    yield
-    await scheduler.stop()
+    try:
+        db.initialize()
+        if os.getenv("LANTERN_NO_POLLERS") != "1":
+            scheduler.start()
+        yield
+    finally:
+        await scheduler.stop()
+        db.close()
 
 
 app = FastAPI(title="Lantern", version="0.1.0", lifespan=lifespan)

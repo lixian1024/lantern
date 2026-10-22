@@ -34,7 +34,9 @@ def _put(kind: str, mkt: str, title: str, at: datetime, source: str, payload: di
             if w and o and len(w & o) / len(w | o) >= 0.5:
                 return
     cid = hashlib.sha1(f"{kind}:{mkt}:{title}:{at.date()}".encode()).hexdigest()[:16]
-    db.execute("INSERT OR REPLACE INTO calendar(id, kind, market, title, scheduled_at, source, payload) VALUES(?,?,?,?,?,?,?)",
+    db.execute("INSERT INTO calendar(id, kind, market, title, scheduled_at, source, payload) VALUES(?,?,?,?,?,?,?) "
+               "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, market=excluded.market, title=excluded.title, "
+               "scheduled_at=excluded.scheduled_at, source=excluded.source, payload=excluded.payload",
                (cid, kind, mkt, title, ms, source, db.dumps(payload or {})))
 
 

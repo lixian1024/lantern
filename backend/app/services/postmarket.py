@@ -91,7 +91,8 @@ def generate(mkt: str, d: str) -> dict:
             log.warning("postmarket AI %s failed: %s", key, e)
     report = {**data, "ai": ai, "model": model, "published": PUB_LABEL[mkt]}
     status = "failed" if not data["indices"] else ("published" if ai else "data_only")
-    db.execute("INSERT OR REPLACE INTO reports(kind, key, status, payload, created_at) VALUES(?,?,?,?,?)",
+    db.execute("INSERT INTO reports(kind, key, status, payload, created_at) VALUES(?,?,?,?,?) "
+               "ON CONFLICT(kind,key) DO UPDATE SET status=excluded.status, payload=excluded.payload, created_at=excluded.created_at",
                ("postmarket", key, status, db.dumps(report), db.now_ms()))
     hub.publish(f"report:{mkt}", "postmarket", {"key": key, "status": status})
     return report
