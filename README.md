@@ -53,8 +53,16 @@ startup when neither URL is configured, rather than writing to ephemeral SQLite.
    it does not rely on session settings surviving between pooled requests.
 
 Tables have RLS enabled without browser-facing policies. Access goes through the
-FastAPI backend using the database owner connection. Do not expose the `lantern`
-schema through the Supabase Data API or put the database URL in frontend code.
+FastAPI backend. For a restricted runtime account, apply
+`backend/app/store/migrations/20261022082031_lantern_backend_role.sql` once using
+an administrator after creating the schema. Then provision its LOGIN password
+separately and configure the backend URL with the pooler username
+`lantern_backend.<project-ref>`. Passwords are never stored in migration files.
+This role has SELECT, INSERT and UPDATE on Lantern's eight tables, with policies
+limited to that role; it cannot create schema objects or delete rows. Use an
+administrator connection for schema migrations, rather than this runtime URL.
+Do not expose the `lantern` schema through the Supabase Data API or put the
+database URL in frontend code.
 
 To import an existing local database, stop the old backend first, keep the SQLite
 file as a backup, and run from `backend/`:
